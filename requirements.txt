@@ -1,0 +1,7 @@
+streamlit
+pandas
+rispy
+thefuzz
+python-Levenshtein
+google-generativeai
+pyyaml
