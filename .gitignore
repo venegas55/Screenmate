@@ -6,3 +6,4 @@ data/
 outputs/
 .streamlit/
 .env
+.geminiignore
