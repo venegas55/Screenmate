@@ -1,7 +1,17 @@
- streamlit
-pandas
-rispy
-thefuzz
-python-Levenshtein
-google-generativeai
-pyyaml
+# --- Core Framework ---
+streamlit              # Main web UI and app framework
+pandas                 # Data manipulation (DataFrames for citation storage)
+
+# --- Bibliographic Parsing ---
+rispy                  # specialized parser for .ris bibliographic files
+
+# --- Deduplication Logic ---
+thefuzz                # Fuzzy string matching (Levenshtein distance)
+python-Levenshtein     # Speeds up fuzzy matching by 5-10x using C extensions
+
+# --- AI & Integration ---
+google-generativeai    # Gemini API for future automated screening/extraction
+pyyaml                 # Used for loading configuration files (e.g., API keys)
+
+# --- Development Tools (Optional but Recommended) ---
+ watchdog             # Enables fast, CPU-efficient app auto-reloading
