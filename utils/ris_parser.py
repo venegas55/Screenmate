@@ -15,7 +15,7 @@ def load_ris_to_df(uploaded_file):
         # Try multiple encodings for the RIS file
         raw_data = uploaded_file.getvalue()
         content = None
-        for encoding in ['utf-8', 'utf-8-sig', 'latin-1', 'cp1252', 'iso-8859-1']:
+        for encoding in ['utf-8-sig', 'utf-8', 'latin-1', 'cp1252', 'iso-8859-1']:
             try:
                 content = raw_data.decode(encoding)
                 # Quick check if it looks like RIS

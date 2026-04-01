@@ -40,10 +40,9 @@ if st.session_state['main_df'] is not None:
     # Deduplication settings
     st.divider()
     st.write("### 🔍 Duplicate Detection")
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        threshold = st.slider("Title Similarity Threshold (%)", min_value=70, max_value=100, value=90, 
-                             help="Higher means more exact matches. 90% is a good balance for SLRs.")
+    
+    # Threshold is now hardcoded to 90% (industry standard/Rayyan-like)
+    threshold = 90
     
     if st.button("Search for Duplicates"):
         with st.spinner("Analyzing titles..."):

@@ -10,6 +10,7 @@ def find_duplicates(df, title_threshold=90):
         if processed[i]: continue
         
         group = [i]
+        raw_title_i = str(df.iloc[i]['primary_title']).strip().lower()
         title_i = str(df.iloc[i]['normalized_title'])
         year_i = str(df.iloc[i]['year'])
         doi_i = str(df.iloc[i]['doi']).strip().lower()
@@ -17,6 +18,7 @@ def find_duplicates(df, title_threshold=90):
         for j in range(i + 1, len(df)):
             if processed[j]: continue
             
+            raw_title_j = str(df.iloc[j]['primary_title']).strip().lower()
             title_j = str(df.iloc[j]['normalized_title'])
             year_j = str(df.iloc[j]['year'])
             doi_j = str(df.iloc[j]['doi']).strip().lower()
@@ -28,15 +30,16 @@ def find_duplicates(df, title_threshold=90):
                 continue
 
             # 2. Title Match with token_sort_ratio (Robust to word order)
-            # We use token_sort_ratio because titles might have different punctuation or word order
-            similarity = fuzz.token_sort_ratio(title_i, title_j)
-            
-            # Simple matching logic: high title similarity and same/no year
-            if similarity >= title_threshold:
-                # If years match or one is missing, it's likely a duplicate
-                if year_i == "None" or year_j == "None" or year_i == year_j:
-                    group.append(j)
-                    processed[j] = True
+            # CRITICAL: Do not match if title is "Untitled" or too generic
+            if raw_title_i != "untitled" and raw_title_j != "untitled" and len(title_i) > 10:
+                similarity = fuzz.token_sort_ratio(title_i, title_j)
+                
+                # Simple matching logic: high title similarity and same/no year
+                if similarity >= title_threshold:
+                    # If years match or one is missing, it's likely a duplicate
+                    if year_i == "None" or year_j == "None" or year_i == year_j:
+                        group.append(j)
+                        processed[j] = True
         
         if len(group) > 1:
             duplicates.append(group)
@@ -54,6 +57,13 @@ def merge_duplicates(df, groups):
         master_idx = group[0]
         
         for duplicate_idx in group[1:]:
+            # 0. Fill Title if master is "Untitled"
+            title_m = str(df.iloc[master_idx]['primary_title']).strip().lower()
+            title_d = str(df.iloc[duplicate_idx]['primary_title']).strip().lower()
+            if title_m == "untitled" and title_d != "untitled":
+                new_df.at[master_idx, 'primary_title'] = df.iloc[duplicate_idx]['primary_title']
+                new_df.at[master_idx, 'normalized_title'] = df.iloc[duplicate_idx]['normalized_title']
+
             # 1. Fill DOI if master is missing it
             doi_m = df.iloc[master_idx]['doi']
             doi_d = df.iloc[duplicate_idx]['doi']
