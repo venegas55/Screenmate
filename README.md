@@ -40,7 +40,9 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## 📖 User Manual: v0.1.0-alpha
+---
+
+## 📖 User Manual: v0.2.0-alpha
 
 ### 🎯 What ScreenerMate Does
 ScreenerMate is designed to automate the most tedious parts of a Systematic Literature Review (SLR) during the **Identification** and **Screening** phases (PRISMA workflow). 
@@ -50,8 +52,18 @@ Key capabilities include:
 2.  **BOM-Aware Parsing:** Handles different file encodings (including UTF-8 with BOM) to ensure **zero record loss**.
 3.  **Hybrid Deduplication:** 
     *   **DOI Match:** Instant high-confidence merging for records with identical DOIs.
-    *   **Fuzzy Title Match:** Uses the `token_sort_ratio` algorithm (locked at 90% similarity) to find duplicates even if titles have different punctuation or word order.
+    *   **Fuzzy Title Match:** Uses the `token_sort_ratio` algorithm to find duplicates even if titles have different punctuation or word order.
 4.  **Metadata Recovery:** Automatically "heals" records by merging information. If one record has an abstract and the other doesn't, or if one is "Untitled" but its duplicate has a title, ScreenerMate keeps the most complete version.
+5.  **Reference Manager Compatibility:** Exports cleaned datasets back to `.ris` format, fully compatible with Zotero, EndNote, and Mendeley.
+
+### 🧠 Deduplication Methodology
+ScreenerMate categorizes potential duplicates into three **Confidence Zones** based on title similarity (`token_sort_ratio`):
+
+*   **🟢 Green Zone (95% - 100%):** High Confidence. These records are nearly identical, differing only by minor formatting (e.g., extra spaces, casing). Recommended for **Quick Auto-Merge**.
+*   **🟡 Yellow Zone (85% - 94%):** Medium Confidence. These records share the same core title but may have variations in punctuation, subtitles, or character encoding. **Manual Review** or careful auto-merging is recommended.
+*   **🔴 Red Zone (< 85%):** Low Confidence. These are potential false positives identified by the algorithm. They require **Manual Verification** to ensure unique studies are not accidentally merged.
+
+---
 
 ### 🛠️ Step-by-Step Usage
 
@@ -59,36 +71,33 @@ Key capabilities include:
 *   Launch the app with `streamlit run app.py`.
 *   Click **"Browse files"** or drag-and-drop your `.ris` exports into the upload area.
 *   You can upload multiple files at once (e.g., `wos.ris` and `scopus.ris`).
-*   Click **"🚀 Load and Process Files"**. The app will display the total count of citations found.
+*   Click **"🚀 Load and Analyze Files"**. The app will display the total count of citations found.
 
 #### 2. Duplicate Detection
-*   Review the **"Current dataset size"**.
+*   Review the **"Dataset Summary"** to see total records per source.
 *   Click **"Search for Duplicates"**. ScreenerMate will analyze every record using the hybrid DOI/Title logic.
-*   If duplicates are found, a warning will show the number of **Duplicate Sets** (unique articles that have more than one copy).
+*   If duplicates are found, the app will show the number of **Duplicate Sets** found and categorize them by similarity.
 
-#### 3. Previewing and Merging
-*   Open the **"👁️ Preview Duplicate Groups"** expander to see a table of the top 10 potential duplicates. This allows you to verify that the matches are correct before committing.
-*   Click **"✨ Merge & Clean Dataset"**. 
-*   **What happens during merge:** 
-    *   Redundant copies are removed.
-    *   The longest abstract is preserved.
-    *   Missing DOIs and Authors are filled in from the duplicates.
-    *   "Untitled" records are updated with their correct titles if available in a duplicate.
+#### 3. Resolving Duplicates
+*   **Auto-Merge Zones:** Use the "Quick Auto-Merge Green" or "Auto-Merge Yellow" buttons to resolve high-confidence matches instantly.
+*   **Manual Review:** Click **"👁️ Start Manual Review"** to go through sets one by one. You can choose to "Keep A", "Keep B", "Merge", or mark them as "Not Duplicates".
+*   **Merge Logic:** Preserves the longest abstract, fills in missing DOIs, and heals "Untitled" records.
 
 #### 4. Exporting the Results
-*   Once cleaned, the **"New dataset size"** will reflect your unique articles.
-*   Click **"Download Current Dataset (CSV)"** to save your deduplicated list. This file is ready for the next phase of your SLR (e.g., Title/Abstract screening).
+*   Once cleaned, scroll to the bottom of the dashboard.
+*   **📥 Download Current Dataset (RIS):** Best for importing back into Zotero/Mendeley for title/abstract screening.
+*   **📥 Download Current Dataset (CSV):** Best for documentation or manual extraction in Excel.
 
-### ⚠️ Troubleshooting
-*   **Warning: Record Mismatch:** If the app warns that "Raw TY tags exceed parsed entries," one of your RIS records might be malformed (e.g., missing a required tag or having an extra line break). Check the file in a text editor.
-*   **Untitled Articles:** If an article appears as "Untitled," it means the source database (e.g., WoS) did not include a `TI` or `T1` tag. ScreenerMate will attempt to fix this automatically if a duplicate with a title exists.
+---
 
 ## 📂 Project Structure
 - `app.py`: Main Streamlit entry point.
 - `utils/`: Core logic for RIS parsing and deduplication.
-- `data/`: Local storage for citations (ignored by git to protect data privacy).
+- `data/`: Local storage for session state (ignored by git).
 - `requirements.txt`: Pin-pointed dependencies.
 
-## 📑 Methodological Note for SLR
-If using this tool for a published SLR, please cite the specific version used. The benchmarking results against established tools (like Rayyan) should be documented in your "Search Strategy" audit trail.
+## 📑 Changelog
+See [CHANGELOG.md](./CHANGELOG.md) for a full list of updates and fixes.
 
+## 📜 Methodological Note for SLR
+If using this tool for a published SLR, please cite version **v0.2.0-alpha**. This version follows the 2024-2025 RIS standards for metadata exchange.

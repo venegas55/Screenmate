@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
-from utils.loaders import get_loader
+import difflib
+from utils.loaders import get_loader, export_to_ris
 from utils.deduplicator import find_duplicates, merge_duplicates, merge_single_pair
 from utils.persistence import init_db, save_state, load_state, clear_state
 from thefuzz import fuzz
@@ -10,17 +11,24 @@ st.set_page_config(page_title="ScreenerMate", layout="wide", page_icon="🛡️"
 # Initialize DB on start
 init_db()
 
-st.title("🛡️ ScreenerMate")
-st.subheader("Systematic Literature Review Tool")
-
 # Initialize session state from DB if available
 if 'main_df' not in st.session_state:
     df, groups, idx, to_drop = load_state()
-    st.session_state['main_df'] = df
-    st.session_state['duplicate_groups'] = groups if groups else []
-    st.session_state['current_review_idx'] = idx
-    st.session_state['indices_to_drop'] = to_drop
-    st.session_state['review_mode'] = True if (groups and idx < len(groups)) else False
+    if df is not None and not df.empty:
+        st.session_state['main_df'] = df
+        st.session_state['duplicate_groups'] = groups if groups else []
+        st.session_state['current_review_idx'] = idx
+        st.session_state['indices_to_drop'] = to_drop
+        st.session_state['review_mode'] = True if (groups and idx < len(groups)) else False
+    else:
+        st.session_state['main_df'] = None
+        st.session_state['duplicate_groups'] = []
+        st.session_state['current_review_idx'] = 0
+        st.session_state['indices_to_drop'] = []
+        st.session_state['review_mode'] = False
+
+if 'sort_order' not in st.session_state:
+    st.session_state['sort_order'] = "Similarity (High -> Low)"
 
 def persist():
     """Helper to sync session state with SQLite."""
@@ -44,18 +52,45 @@ def delete_all_data():
     reset_review_state()
     st.rerun()
 
-# --- SIDEBAR (Persistent Controls) ---
-with st.sidebar:
-    st.write("### ⚙️ Session Controls")
-    if st.button("🗑️ Clear All Data & Start Over"):
-        if st.checkbox("Confirm deletion?"):
-            delete_all_data()
-    
-    if st.session_state['main_df'] is not None:
-        st.write("---")
-        st.write(f"**Loaded Records:** {len(st.session_state['main_df'])}")
-        if st.session_state['duplicate_groups']:
-            st.write(f"**Duplicates Pending:** {len(st.session_state['duplicate_groups'])}")
+def get_title_diff(a, b):
+    """Returns HTML with differences highlighted."""
+    s = difflib.SequenceMatcher(None, a, b)
+    out_a, out_b = [], []
+    for tag, i1, i2, j1, j2 in s.get_opcodes():
+        if tag == 'equal':
+            out_a.append(a[i1:i2])
+            out_b.append(b[j1:j2])
+        elif tag == 'replace':
+            out_a.append(f'<span style="background-color:rgba(255,0,0,0.3);">{a[i1:i2]}</span>')
+            out_b.append(f'<span style="background-color:rgba(0,255,0,0.3);">{b[j1:j2]}</span>')
+        elif tag == 'delete':
+            out_a.append(f'<span style="background-color:rgba(255,0,0,0.3);">{a[i1:i2]}</span>')
+        elif tag == 'insert':
+            out_b.append(f'<span style="background-color:rgba(0,255,0,0.3);">{b[j1:j2]}</span>')
+    return "".join(out_a), "".join(out_b)
+
+# --- HEADER WITH RESET BUTTON ---
+head_col1, head_col2 = st.columns([5, 1])
+with head_col1:
+    st.title("🛡️ ScreenerMate")
+    st.subheader("Systematic Literature Review Tool")
+
+with head_col2:
+    st.write("") # Spacer
+    if st.button("🗑️ Reset App", help="Delete all data and start a new project"):
+        st.session_state['show_reset_confirm'] = True
+
+if st.session_state.get('show_reset_confirm'):
+    with st.warning("⚠️ **Warning:** This will permanently delete all uploaded data and review progress."):
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("❌ Cancel", use_container_width=True):
+                st.session_state['show_reset_confirm'] = False
+                st.rerun()
+        with c2:
+            if st.button("🔥 Yes, Delete Everything", use_container_width=True):
+                st.session_state['show_reset_confirm'] = False
+                delete_all_data()
 
 # --- 1. UPLOAD SECTION ---
 if not st.session_state['review_mode'] and st.session_state['main_df'] is None:
@@ -91,8 +126,25 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
     
     with col1:
         st.write("### 📊 Dataset Summary")
-        source_counts = main_df['source'].value_counts()
-        st.dataframe(source_counts, use_container_width=True)
+        
+        dup_indices = set()
+        for group in st.session_state['duplicate_groups']:
+            for idx in group:
+                dup_indices.add(idx)
+        
+        source_stats = []
+        total_recs = 0
+        total_dups = 0
+        for src in main_df['source'].unique():
+            src_df = main_df[main_df['source'] == src]
+            total = len(src_df)
+            dups = len([i for i in src_df.index if i in dup_indices])
+            source_stats.append({"Source": src, "Total Records": total, "Duplicates Found": dups})
+            total_recs += total
+            total_dups += dups
+        
+        source_stats.append({"Source": "TOTAL", "Total Records": total_recs, "Duplicates Found": total_dups})
+        st.table(pd.DataFrame(source_stats))
 
     with col2:
         st.write("### 🔍 Duplicate Analysis")
@@ -102,6 +154,10 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
                 st.session_state['duplicate_groups'] = groups
                 persist()
                 st.rerun()
+        
+        if st.session_state['duplicate_groups']:
+            st.info(f"**Total Duplicate Sets Found:** {len(st.session_state['duplicate_groups'])}")
+            st.caption("Each 'set' represents a unique article that appears multiple times in your dataset.")
 
     if st.session_state['duplicate_groups']:
         groups = st.session_state['duplicate_groups']
@@ -110,7 +166,6 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
         green_groups, yellow_groups, red_groups = [], [], []
         
         for g in groups:
-            # Check similarity of the first pair in the group for categorization
             t1 = main_df.iloc[g[0]].get('normalized_title', str(main_df.iloc[g[0]]['primary_title']))
             t2 = main_df.iloc[g[1]].get('normalized_title', str(main_df.iloc[g[1]]['primary_title']))
             sim = fuzz.token_sort_ratio(str(t1), str(t2))
@@ -122,46 +177,91 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
         st.divider()
         st.write("### 🛠️ Resolution Heatmap")
         
-        # UI Heatmap Columns
         c1, c2, c3 = st.columns(3)
-        
+        methodology_green = "High Confidence (95-100%): Likely identical records or minor formatting differences. Safe for quick merging."
+        methodology_yellow = "Medium Confidence (85-94%): Potential matches with title variations (e.g., punctuation, subtitles). Review recommended."
+        methodology_red = "Low Confidence (<85%): Potential false positives or very different titles. Manual verification required."
+
         with c1:
-            st.success(f"**High Confidence**\n\n{len(green_groups)} sets (95-100%)")
-            if green_groups and st.button("⚡ Quick Auto-Merge Green"):
-                new_df = merge_duplicates(main_df, green_groups)
-                st.session_state['main_df'] = new_df
-                # Recalculate remaining groups
-                st.session_state['duplicate_groups'] = find_duplicates(new_df)
-                persist()
-                st.rerun()
+            st.success(f"**Green Zone**\n\n{len(green_groups)} sets")
+            if green_groups:
+                if st.button("⚡ Quick Auto-Merge Green", help=methodology_green):
+                    new_df = merge_duplicates(main_df, green_groups)
+                    st.session_state['main_df'] = new_df
+                    st.session_state['duplicate_groups'] = find_duplicates(new_df)
+                    persist()
+                    st.rerun()
+            else:
+                st.caption("No green matches remaining.")
 
         with c2:
-            st.warning(f"**Medium Confidence**\n\n{len(yellow_groups)} sets (85-94%)")
-            if yellow_groups and st.button("🤝 Auto-Merge Yellow"):
-                new_df = merge_duplicates(main_df, yellow_groups)
-                st.session_state['main_df'] = new_df
-                st.session_state['duplicate_groups'] = find_duplicates(new_df)
-                persist()
-                st.rerun()
+            st.warning(f"**Yellow Zone**\n\n{len(yellow_groups)} sets")
+            if yellow_groups:
+                if st.button("🤝 Auto-Merge Yellow", help=methodology_yellow):
+                    new_df = merge_duplicates(main_df, yellow_groups)
+                    st.session_state['main_df'] = new_df
+                    st.session_state['duplicate_groups'] = find_duplicates(new_df)
+                    persist()
+                    st.rerun()
+            else:
+                st.caption("No yellow matches remaining.")
 
         with c3:
-            st.error(f"**Low Confidence**\n\n{len(red_groups)} sets (<85%)")
-            st.info("Manual review recommended for this zone.")
+            st.error(f"**Red Zone**\n\n{len(red_groups)} sets")
+            st.markdown(f'<div title="{methodology_red}" style="cursor:help; padding:10px; background-color:rgba(255, 75, 75, 0.1); border-radius:5px;">Manual review only. ℹ️</div>', unsafe_allow_html=True)
 
-        if st.button("👁️ Start Manual Review (All Zones)", use_container_width=True):
-            st.session_state['review_mode'] = True
-            st.session_state['current_review_idx'] = 0
-            persist()
-            st.rerun()
+        st.divider()
+        st.write("### 👁️ Manual Review Settings")
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            sort_opt = st.radio("Review Sorting Order:", 
+                                ["Similarity (High -> Low)", "Similarity (Low -> High)", "Title (A-Z)"],
+                                index=0 if st.session_state['sort_order'] == "Similarity (High -> Low)" else (1 if st.session_state['sort_order'] == "Similarity (Low -> High)" else 2))
+            st.session_state['sort_order'] = sort_opt
+            
+        with sc2:
+            st.write("") # Spacer
+            if st.button("👁️ Start Manual Review", use_container_width=True):
+                # Sort the groups based on selection before starting
+                def get_sim(g):
+                    t1 = main_df.iloc[g[0]]['primary_title']
+                    t2 = main_df.iloc[g[1]]['primary_title']
+                    return fuzz.token_sort_ratio(str(t1), str(t2))
+                
+                if "Similarity" in sort_opt:
+                    groups.sort(key=get_sim, reverse=("High -> Low" in sort_opt))
+                else:
+                    groups.sort(key=lambda g: str(main_df.iloc[g[0]]['primary_title']).lower())
+                
+                st.session_state['duplicate_groups'] = groups
+                st.session_state['review_mode'] = True
+                st.session_state['current_review_idx'] = 0
+                persist()
+                st.rerun()
 
     # Export
     st.divider()
-    st.download_button(
-        label="📥 Download Current Dataset (CSV)",
-        data=main_df.to_csv(index=False).encode('utf-8'),
-        file_name="screenermate_export.csv",
-        mime="text/csv",
-    )
+    ex_col1, ex_col2 = st.columns(2)
+    with ex_col1:
+        st.download_button(
+            label="📥 Download Current Dataset (CSV)",
+            data=main_df.to_csv(index=False).encode('utf-8'),
+            file_name="screenermate_export.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+    with ex_col2:
+        try:
+            ris_data = export_to_ris(main_df)
+            st.download_button(
+                label="📥 Download Current Dataset (RIS)",
+                data=ris_data.encode('utf-8-sig'),
+                file_name="screenermate_export.ris",
+                mime="application/x-research-info-systems",
+                use_container_width=True
+            )
+        except Exception as e:
+            st.error(f"Error generating RIS export: {e}")
 
 # --- 3. MANUAL REVIEW UI ---
 if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
@@ -171,7 +271,6 @@ if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
     if idx < len(groups):
         group = groups[idx]
         
-        # Header with navigation
         col_head_1, col_head_2 = st.columns([3, 1])
         with col_head_1:
             st.write(f"### 🧐 Reviewing Set {idx + 1} of {len(groups)}")
@@ -188,14 +287,15 @@ if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
         row_a = st.session_state['main_df'].iloc[master_idx]
         row_b = st.session_state['main_df'].iloc[dup_idx]
         
-        # Calculate similarity for live display
         sim = fuzz.token_sort_ratio(str(row_a['primary_title']), str(row_b['primary_title']))
-        st.write(f"**Similarity Score:** `{sim}%`")
+        diff_a, diff_b = get_title_diff(str(row_a['primary_title']), str(row_b['primary_title']))
+        
+        st.write(f"**Similarity Score:** `{sim}%` ({st.session_state['sort_order']})")
         
         col_a, col_b = st.columns(2)
         with col_a:
             st.info(f"**Option A ({row_a['source']})**")
-            st.write(f"**Title:** {row_a['primary_title']}")
+            st.markdown(f"**Title:** {diff_a}", unsafe_allow_html=True)
             st.write(f"**Authors:** {row_a['authors']}")
             st.write(f"**Year:** {row_a['year']} | **DOI:** {row_a['doi']}")
             with st.expander("Show Abstract"):
@@ -203,7 +303,7 @@ if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
 
         with col_b:
             st.info(f"**Option B ({row_b['source']})**")
-            st.write(f"**Title:** {row_b['primary_title']}")
+            st.markdown(f"**Title:** {diff_b}", unsafe_allow_html=True)
             st.write(f"**Authors:** {row_b['authors']}")
             st.write(f"**Year:** {row_b['year']} | **DOI:** {row_b['doi']}")
             with st.expander("Show Abstract"):
@@ -243,7 +343,6 @@ if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
                 persist()
                 st.rerun()
 
-        # Emergency Merge All
         st.write("")
         if st.button("⏭️ Stop and Auto-Merge All Remaining Groups"):
             remaining_groups = groups[idx:]
