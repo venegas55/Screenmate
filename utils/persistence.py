@@ -11,9 +11,7 @@ def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     
-    # Table for the main dataframe
-    # We'll store it as a serialized blob or a full table depending on complexity.
-    # For Alpha, storing the whole DF as a table is easier to query later.
+    # Table for key-value metadata
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS metadata (
             key TEXT PRIMARY KEY,
@@ -25,9 +23,12 @@ def init_db():
 
 def save_state(df, duplicate_groups, current_idx, indices_to_drop):
     """Saves the entire application state to SQLite."""
+    if df is None:
+        return
+        
     conn = sqlite3.connect(DB_PATH)
     
-    # 1. Save DataFrame
+    # 1. Save DataFrame (automatically handles schema)
     df.to_sql('main_df', conn, if_exists='replace', index=False)
     
     # 2. Save other variables in metadata table
@@ -51,28 +52,40 @@ def load_state():
     try:
         conn = sqlite3.connect(DB_PATH)
         
+        # Check if table exists before reading
+        cursor = conn.cursor()
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='main_df'")
+        if not cursor.fetchone():
+            return None, None, 0, []
+
         # Load DF
         df = pd.read_sql('SELECT * FROM main_df', conn)
         
         # Load Meta
-        cursor = conn.cursor()
         cursor.execute("SELECT value FROM metadata WHERE key='app_state'")
         row = cursor.fetchone()
         
+        duplicate_groups, current_idx, indices_to_drop = [], 0, []
         if row:
-            meta = json.loads(row[0])
-            duplicate_groups = meta.get('duplicate_groups', [])
-            current_idx = meta.get('current_review_idx', 0)
-            indices_to_drop = meta.get('indices_to_drop', [])
-        else:
-            duplicate_groups, current_idx, indices_to_drop = [], 0, []
+            try:
+                meta = json.loads(row[0])
+                duplicate_groups = meta.get('duplicate_groups', [])
+                current_idx = meta.get('current_review_idx', 0)
+                indices_to_drop = meta.get('indices_to_drop', [])
+            except:
+                pass
             
         conn.close()
+        # Important: Ensure index types are correct after SQL recovery
         return df, duplicate_groups, current_idx, indices_to_drop
-    except Exception:
+    except Exception as e:
+        print(f"Error loading state: {e}")
         return None, None, 0, []
 
 def clear_state():
     """Deletes the persistence database."""
     if os.path.exists(DB_PATH):
-        os.remove(DB_PATH)
+        try:
+            os.remove(DB_PATH)
+        except:
+            pass
