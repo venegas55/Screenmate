@@ -13,18 +13,20 @@ init_db()
 
 # Initialize session state from DB if available
 if 'main_df' not in st.session_state:
-    df, groups, idx, to_drop = load_state()
+    df, groups, idx, to_drop, dropped_titles = load_state()
     if df is not None and not df.empty:
         st.session_state['main_df'] = df
         st.session_state['duplicate_groups'] = groups if groups else []
         st.session_state['current_review_idx'] = idx
         st.session_state['indices_to_drop'] = to_drop
+        st.session_state['dropped_titles'] = dropped_titles if dropped_titles else []
         st.session_state['review_mode'] = True if (groups and idx < len(groups)) else False
     else:
         st.session_state['main_df'] = None
         st.session_state['duplicate_groups'] = []
         st.session_state['current_review_idx'] = 0
         st.session_state['indices_to_drop'] = []
+        st.session_state['dropped_titles'] = []
         st.session_state['review_mode'] = False
 
 if 'sort_order' not in st.session_state:
@@ -36,7 +38,8 @@ def persist():
         st.session_state['main_df'],
         st.session_state['duplicate_groups'],
         st.session_state['current_review_idx'],
-        st.session_state['indices_to_drop']
+        st.session_state['indices_to_drop'],
+        st.session_state['dropped_titles']
     )
 
 def reset_review_state():
@@ -49,6 +52,7 @@ def delete_all_data():
     clear_state()
     st.session_state['main_df'] = None
     st.session_state['duplicate_groups'] = []
+    st.session_state['dropped_titles'] = []
     reset_review_state()
     st.rerun()
 
@@ -104,6 +108,7 @@ if not st.session_state['review_mode'] and st.session_state['main_df'] is None:
                 if loader:
                     df, warning = loader.parse(uploaded_file)
                     if df is not None:
+                        df['source_file'] = uploaded_file.name
                         dfs.append(df)
                         if warning: st.warning(f"**{uploaded_file.name}:** {warning}")
                     else:
@@ -113,9 +118,37 @@ if not st.session_state['review_mode'] and st.session_state['main_df'] is None:
                     
             if dfs:
                 st.session_state['main_df'] = pd.concat(dfs, ignore_index=True)
+                st.session_state['dropped_titles'] = []
                 reset_review_state()
                 persist()
                 st.rerun()
+
+def generate_summary_report(df, dropped_titles):
+    lines = []
+    lines.append("🛡️ ScreenerMate Deduplication Summary Report")
+    lines.append("==============================================\n")
+    
+    # Group by source_file (fallback to 'source' if not present)
+    source_col = 'source_file' if 'source_file' in df.columns else 'source'
+    sources = sorted(df[source_col].unique())
+    
+    for src in sources:
+        src_df = df[df[source_col] == src]
+        count = len(src_df)
+        lines.append(f"{src}: count ({count})")
+        # Sort titles alphabetically for the report
+        titles = sorted(src_df['primary_title'].astype(str).tolist())
+        for i, title in enumerate(titles, 1):
+            lines.append(f"{i}.- {title}")
+        lines.append("") # blank line
+        
+    lines.append(f"Repeated: count ({len(dropped_titles)})")
+    # Sort dropped titles alphabetically
+    sorted_dropped = sorted([str(t) for t in dropped_titles])
+    for i, title in enumerate(sorted_dropped, 1):
+        lines.append(f"{i}.- {title}")
+        
+    return "\n".join(lines)
 
 # --- 2. DASHBOARD / ANALYSIS ---
 if st.session_state['main_df'] is not None and not st.session_state['review_mode']:
@@ -186,6 +219,11 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
             st.success(f"**Green Zone**\n\n{len(green_groups)} sets")
             if green_groups:
                 if st.button("⚡ Quick Auto-Merge Green", help=methodology_green):
+                    # Capture dropped titles before merging
+                    to_drop = [idx for g in green_groups for idx in g[1:]]
+                    dropped = main_df.iloc[to_drop]['primary_title'].tolist()
+                    st.session_state['dropped_titles'].extend(dropped)
+                    
                     new_df = merge_duplicates(main_df, green_groups)
                     st.session_state['main_df'] = new_df
                     st.session_state['duplicate_groups'] = find_duplicates(new_df)
@@ -198,6 +236,11 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
             st.warning(f"**Yellow Zone**\n\n{len(yellow_groups)} sets")
             if yellow_groups:
                 if st.button("🤝 Auto-Merge Yellow", help=methodology_yellow):
+                    # Capture dropped titles before merging
+                    to_drop = [idx for g in yellow_groups for idx in g[1:]]
+                    dropped = main_df.iloc[to_drop]['primary_title'].tolist()
+                    st.session_state['dropped_titles'].extend(dropped)
+                    
                     new_df = merge_duplicates(main_df, yellow_groups)
                     st.session_state['main_df'] = new_df
                     st.session_state['duplicate_groups'] = find_duplicates(new_df)
@@ -241,7 +284,7 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
 
     # Export
     st.divider()
-    ex_col1, ex_col2 = st.columns(2)
+    ex_col1, ex_col2, ex_col3 = st.columns(3)
     with ex_col1:
         st.download_button(
             label="📥 Download Current Dataset (CSV)",
@@ -262,6 +305,15 @@ if st.session_state['main_df'] is not None and not st.session_state['review_mode
             )
         except Exception as e:
             st.error(f"Error generating RIS export: {e}")
+    with ex_col3:
+        report_data = generate_summary_report(main_df, st.session_state.get('dropped_titles', []))
+        st.download_button(
+            label="📥 Download Summary Report (TXT)",
+            data=report_data.encode('utf-8'),
+            file_name="screenermate_summary.txt",
+            mime="text/plain",
+            use_container_width=True
+        )
 
 # --- 3. MANUAL REVIEW UI ---
 if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
@@ -346,6 +398,11 @@ if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
         st.write("")
         if st.button("⏭️ Stop and Auto-Merge All Remaining Groups"):
             remaining_groups = groups[idx:]
+            # Capture dropped titles before merging
+            to_drop = [i for g in remaining_groups for i in g[1:]]
+            dropped = st.session_state['main_df'].iloc[to_drop]['primary_title'].tolist()
+            st.session_state['dropped_titles'].extend(dropped)
+
             new_df = merge_duplicates(st.session_state['main_df'], remaining_groups)
             st.session_state['main_df'] = new_df
             reset_review_state()
@@ -357,6 +414,10 @@ if st.session_state['review_mode'] and st.session_state['duplicate_groups']:
         st.success("✅ All duplicates reviewed!")
         if st.button("Finish and Apply Changes"):
             to_drop = list(set(st.session_state['indices_to_drop']))
+            # Capture dropped titles before dropping
+            dropped = st.session_state['main_df'].iloc[to_drop]['primary_title'].tolist()
+            st.session_state['dropped_titles'].extend(dropped)
+
             st.session_state['main_df'] = st.session_state['main_df'].drop(to_drop).reset_index(drop=True)
             reset_review_state()
             st.session_state['duplicate_groups'] = []
